@@ -1,0 +1,594 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ネオン・テトリス</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&display=swap');
+
+        body {
+            font-family: 'Orbitron', sans-serif;
+            background-color: #0f172a; /* slate-900 */
+            color: white;
+            touch-action: none; /* Prevent zoom/scroll on mobile */
+            overflow: hidden;
+        }
+
+        .game-container {
+            position: relative;
+            box-shadow: 0 0 20px rgba(0, 255, 255, 0.2);
+            border: 2px solid #334155;
+            background-color: #020617;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        /* Overlay Styles */
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 10;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.5s ease-in;
+        }
+
+        .overlay.active {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .btn-neon {
+            background: transparent;
+            border: 2px solid #06b6d4;
+            color: #06b6d4;
+            padding: 10px 24px;
+            font-size: 1.2rem;
+            font-family: 'Orbitron', sans-serif;
+            text-transform: uppercase;
+            cursor: pointer;
+            transition: all 0.2s;
+            border-radius: 4px;
+            text-shadow: 0 0 5px #06b6d4;
+            box-shadow: 0 0 5px #06b6d4, inset 0 0 5px #06b6d4;
+        }
+
+        .btn-neon:hover {
+            background: #06b6d4;
+            color: #000;
+            box-shadow: 0 0 20px #06b6d4, inset 0 0 10px #06b6d4;
+        }
+
+        /* Control Buttons (Mobile) */
+        .controls-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 10px;
+            max-width: 300px;
+            margin: 20px auto 0;
+        }
+
+        .control-btn {
+            background: rgba(255, 255, 255, 0.1);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 12px;
+            height: 60px;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 1.5rem;
+            user-select: none;
+            transition: background 0.1s;
+        }
+
+        .control-btn:active {
+            background: rgba(6, 182, 212, 0.3);
+            border-color: #06b6d4;
+        }
+        
+        /* Shake animation for line clear */
+        .shake {
+            animation: shake 0.3s cubic-bezier(.36,.07,.19,.97) both;
+        }
+
+        @keyframes shake {
+            10%, 90% { transform: translate3d(-1px, 0, 0); }
+            20%, 80% { transform: translate3d(2px, 0, 0); }
+            30%, 50%, 70% { transform: translate3d(-4px, 0, 0); }
+            40%, 60% { transform: translate3d(4px, 0, 0); }
+        }
+        
+        /* Flash animation for explosion start */
+        @keyframes flash {
+            0% { background-color: #fff; }
+            100% { background-color: #020617; }
+        }
+        .flash-effect {
+            animation: flash 0.1s ease-out;
+        }
+    </style>
+</head>
+<body class="h-screen flex flex-col items-center justify-center">
+
+    <div class="flex justify-between w-full max-w-[320px] mb-2 px-2 items-end">
+        <div>
+            <h1 class="text-2xl font-bold text-cyan-400 drop-shadow-md">TETRIS</h1>
+        </div>
+        <div class="text-right">
+            <p class="text-xs text-slate-400">SCORE</p>
+            <p id="score" class="text-xl font-bold text-yellow-400">0</p>
+        </div>
+    </div>
+
+    <!-- Game Area -->
+    <div id="game-wrapper" class="game-container rounded-lg overflow-hidden w-[320px] h-[640px]">
+        <canvas id="tetris" width="320" height="640"></canvas>
+        
+        <!-- Start/Pause/Gameover Overlay -->
+        <div id="overlay" class="overlay active">
+            <h2 id="overlay-title" class="text-4xl font-bold mb-2 text-white drop-shadow-[0_0_10px_rgba(255,255,255,0.8)]">READY</h2>
+            <p id="final-score" class="text-yellow-400 mb-8 hidden">Score: 0</p>
+            <button id="start-btn" class="btn-neon">START GAME</button>
+            <p class="mt-8 text-xs text-slate-400 max-w-[80%] text-center">
+                PC: 矢印キー<br>Mobile: 下のボタン
+            </p>
+        </div>
+    </div>
+
+    <!-- Mobile Controls -->
+    <div class="controls-grid w-full px-4 pb-4">
+        <button class="control-btn" id="btn-left">⬅️</button>
+        <button class="control-btn" id="btn-rotate">↻</button>
+        <button class="control-btn" id="btn-right">➡️</button>
+        <button class="control-btn col-start-2" id="btn-down">⬇️</button>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('tetris');
+        const context = canvas.getContext('2d');
+        const scoreElement = document.getElementById('score');
+        const overlay = document.getElementById('overlay');
+        const overlayTitle = document.getElementById('overlay-title');
+        const startBtn = document.getElementById('start-btn');
+        const finalScoreElement = document.getElementById('final-score');
+        const gameWrapper = document.getElementById('game-wrapper');
+
+        // Scale canvas for sharper text/lines
+        context.scale(1, 1);
+
+        // Game Constants
+        const COLS = 10;
+        const ROWS = 20;
+        const BLOCK_SIZE = 32; // 320px / 10 cols
+
+        // Tetromino Colors (Standard + Neon tweaks)
+        const COLORS = [
+            null,
+            '#FF0D72', // T - Magenta
+            '#0DC2FF', // I - Cyan
+            '#0DFF72', // S - Green
+            '#F538FF', // Z - Purple (Custom)
+            '#FF8E0D', // L - Orange
+            '#FFE138', // O - Yellow
+            '#3877FF', // J - Blue
+        ];
+
+        // Tetromino Shapes
+        const PIECES = [
+            [],
+            [[0, 1, 0], [1, 1, 1], [0, 0, 0]], // T
+            [[0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0], [0, 2, 0, 0]], // I
+            [[0, 3, 3], [3, 3, 0], [0, 0, 0]], // S
+            [[4, 4, 0], [0, 4, 4], [0, 0, 0]], // Z
+            [[0, 0, 5], [5, 5, 5], [0, 0, 0]], // L
+            [[6, 6], [6, 6]], // O
+            [[7, 0, 0], [7, 7, 7], [0, 0, 0]] // J
+        ];
+
+        // Game State
+        let dropCounter = 0;
+        let dropInterval = 1000;
+        let lastTime = 0;
+        let score = 0;
+        let isGameOver = false;
+        let isPaused = true;
+        let animationId = null;
+        let particles = []; // Explosion particles
+
+        const arena = createMatrix(COLS, ROWS);
+
+        const player = {
+            pos: {x: 0, y: 0},
+            matrix: null,
+            score: 0,
+        };
+
+        // --- Core Functions ---
+
+        function createMatrix(w, h) {
+            const matrix = [];
+            while (h--) {
+                matrix.push(new Array(w).fill(0));
+            }
+            return matrix;
+        }
+
+        function createPiece(type) {
+            // Type is 'ILJOTSZ'
+            if (type === 'I') return PIECES[2];
+            if (type === 'L') return PIECES[5];
+            if (type === 'J') return PIECES[7];
+            if (type === 'O') return PIECES[6];
+            if (type === 'Z') return PIECES[4];
+            if (type === 'S') return PIECES[3];
+            if (type === 'T') return PIECES[1];
+        }
+
+        function drawMatrix(matrix, offset, isGhost = false) {
+            matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        // Fill
+                        if (isGhost) {
+                            context.fillStyle = 'rgba(255, 255, 255, 0.1)';
+                            context.strokeStyle = 'rgba(255, 255, 255, 0.3)';
+                        } else {
+                            context.fillStyle = COLORS[value];
+                            // Add a gradient or shine effect
+                            context.shadowBlur = 10;
+                            context.shadowColor = COLORS[value];
+                        }
+                        
+                        context.fillRect((x + offset.x) * BLOCK_SIZE, (y + offset.y) * BLOCK_SIZE, BLOCK_SIZE, BLOCK_SIZE);
+                        
+                        // Border/Grid effect
+                        context.lineWidth = 2;
+                        if (!isGhost) context.strokeStyle = 'rgba(0,0,0,0.3)';
+                        context.strokeRect((x + offset.x) * BLOCK_SIZE, (y + offset.y) * BLOCK_SIZE, BLOCK_SIZE, BLOCK_SIZE);
+                        
+                        // Reset Shadow
+                        context.shadowBlur = 0;
+                    }
+                });
+            });
+        }
+
+        function draw() {
+            // Clear screen
+            context.fillStyle = '#020617';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw Board
+            drawMatrix(arena, {x: 0, y: 0});
+
+            // Draw Ghost Piece
+            if (!isGameOver) {
+                const ghostPos = { ...player.pos };
+                while (!collide(arena, { pos: ghostPos, matrix: player.matrix })) {
+                    ghostPos.y++;
+                }
+                ghostPos.y--; // Step back one up
+                drawMatrix(player.matrix, ghostPos, true);
+
+                // Draw Active Piece
+                drawMatrix(player.matrix, player.pos);
+            }
+        }
+
+        function merge(arena, player) {
+            player.matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        arena[y + player.pos.y][x + player.pos.x] = value;
+                    }
+                });
+            });
+        }
+
+        function rotate(matrix, dir) {
+            for (let y = 0; y < matrix.length; ++y) {
+                for (let x = 0; x < y; ++x) {
+                    [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+                }
+            }
+            if (dir > 0) {
+                matrix.forEach(row => row.reverse());
+            } else {
+                matrix.reverse();
+            }
+        }
+
+        function collide(arena, player) {
+            const m = player.matrix;
+            const o = player.pos;
+            for (let y = 0; y < m.length; ++y) {
+                for (let x = 0; x < m[y].length; ++x) {
+                    if (m[y][x] !== 0 &&
+                       (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        function playerReset() {
+            const pieces = 'ILJOTSZ';
+            player.matrix = createPiece(pieces[pieces.length * Math.random() | 0]);
+            player.pos.y = 0;
+            player.pos.x = (arena[0].length / 2 | 0) - (player.matrix[0].length / 2 | 0);
+
+            if (collide(arena, player)) {
+                // Game Over Trigger
+                gameOver();
+            }
+        }
+
+        function arenaSweep() {
+            let rowCount = 1;
+            outer: for (let y = arena.length - 1; y > 0; --y) {
+                for (let x = 0; x < arena[y].length; ++x) {
+                    if (arena[y][x] === 0) {
+                        continue outer;
+                    }
+                }
+
+                const row = arena.splice(y, 1)[0].fill(0);
+                arena.unshift(row);
+                ++y;
+
+                player.score += rowCount * 10;
+                rowCount *= 2;
+
+                // Visual effect
+                gameWrapper.classList.add('shake');
+                setTimeout(() => gameWrapper.classList.remove('shake'), 300);
+            }
+            updateScore();
+        }
+
+        function updateScore() {
+            scoreElement.innerText = player.score;
+            // Speed up game as score increases
+            dropInterval = Math.max(100, 1000 - (player.score * 2));
+        }
+
+        function playerDrop() {
+            player.pos.y++;
+            if (collide(arena, player)) {
+                player.pos.y--;
+                merge(arena, player);
+                playerReset();
+                arenaSweep();
+            }
+            dropCounter = 0;
+        }
+
+        function playerMove(dir) {
+            player.pos.x += dir;
+            if (collide(arena, player)) {
+                player.pos.x -= dir;
+            }
+        }
+
+        function playerRotate(dir) {
+            const pos = player.pos.x;
+            let offset = 1;
+            rotate(player.matrix, dir);
+            while (collide(arena, player)) {
+                player.pos.x += offset;
+                offset = -(offset + (offset > 0 ? 1 : -1));
+                if (offset > player.matrix[0].length) {
+                    rotate(player.matrix, -dir);
+                    player.pos.x = pos;
+                    return;
+                }
+            }
+        }
+
+        // --- Explosion Effects ---
+
+        function createExplosion() {
+            // Convert all blocks in arena and current player to particles
+            
+            // 1. Add Arena Blocks
+            arena.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        addParticles(x, y, COLORS[value]);
+                    }
+                });
+            });
+
+            // 2. Add Current Player Blocks
+            player.matrix.forEach((row, y) => {
+                row.forEach((value, x) => {
+                    if (value !== 0) {
+                        addParticles(x + player.pos.x, y + player.pos.y, COLORS[value]);
+                    }
+                });
+            });
+
+            // Flash effect on container
+            gameWrapper.classList.add('flash-effect');
+            setTimeout(() => gameWrapper.classList.remove('flash-effect'), 100);
+        }
+
+        function addParticles(x, y, color) {
+            // Split each block into multiple particles
+            const particleCount = 4;
+            for (let i = 0; i < particleCount; i++) {
+                particles.push({
+                    x: x * BLOCK_SIZE + BLOCK_SIZE / 2,
+                    y: y * BLOCK_SIZE + BLOCK_SIZE / 2,
+                    vx: (Math.random() - 0.5) * 20, // Random Horizontal Speed
+                    vy: (Math.random() - 0.5) * 20 - 5, // Random Vertical Speed (slight upward bias)
+                    size: Math.random() * 6 + 2,
+                    color: color,
+                    life: 1.0, // Opacity/Life
+                    decay: Math.random() * 0.02 + 0.01 // Fade speed
+                });
+            }
+        }
+
+        function updateAndDrawParticles() {
+            // Clear screen mostly but leave trails? No, clear for crisp look
+            context.fillStyle = '#020617';
+            context.fillRect(0, 0, canvas.width, canvas.height);
+
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                
+                // Physics
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += 0.5; // Gravity
+                p.life -= p.decay;
+
+                // Draw
+                context.globalAlpha = Math.max(0, p.life);
+                context.fillStyle = p.color;
+                context.shadowBlur = 10;
+                context.shadowColor = p.color;
+                context.fillRect(p.x, p.y, p.size, p.size);
+                context.shadowBlur = 0;
+                context.globalAlpha = 1.0;
+
+                // Remove dead particles
+                if (p.life <= 0 || p.y > canvas.height) {
+                    particles.splice(i, 1);
+                }
+            }
+        }
+
+        // --- Game Loop & Control ---
+
+        function update(time = 0) {
+            if (isPaused && !isGameOver) return;
+
+            const deltaTime = time - lastTime;
+            lastTime = time;
+
+            if (isGameOver) {
+                // Explosion Loop
+                updateAndDrawParticles();
+                
+                // Stop loop if particles are gone (optional, but keeps canvas clean)
+                if (particles.length > 0) {
+                    animationId = requestAnimationFrame(update);
+                } else {
+                    // Stop animation to save resources when done
+                    // but we might want to keep drawing black background
+                }
+            } else {
+                // Game Loop
+                dropCounter += deltaTime;
+                if (dropCounter > dropInterval) {
+                    playerDrop();
+                }
+                draw();
+                animationId = requestAnimationFrame(update);
+            }
+        }
+
+        function gameOver() {
+            isGameOver = true;
+            
+            // 1. Trigger Explosion
+            createExplosion();
+            
+            // 2. Clear Arena (logically) so next draw is just particles
+            // We don't clear arena array yet so we can restart properly, 
+            // but the update loop switches to `updateAndDrawParticles` which ignores `arena` array.
+            
+            // 3. Show Overlay with delay
+            setTimeout(() => {
+                overlayTitle.innerText = "GAME OVER";
+                startBtn.innerText = "RETRY";
+                finalScoreElement.innerText = `Score: ${player.score}`;
+                finalScoreElement.classList.remove('hidden');
+                overlay.classList.add('active');
+            }, 2000); // 2 seconds delay for explosion
+        }
+
+        function startGame() {
+            // Reset Arena
+            arena.forEach(row => row.fill(0));
+            player.score = 0;
+            updateScore();
+            dropInterval = 1000;
+            particles = [];
+            
+            playerReset();
+            
+            isGameOver = false;
+            isPaused = false;
+            overlay.classList.remove('active');
+            finalScoreElement.classList.add('hidden');
+            
+            if (animationId) cancelAnimationFrame(animationId);
+            lastTime = performance.now();
+            update();
+        }
+
+        // --- Controls ---
+
+        // Keyboard
+        document.addEventListener('keydown', event => {
+            if (isPaused || isGameOver) return;
+            
+            if (event.keyCode === 37) { // Left
+                playerMove(-1);
+            } else if (event.keyCode === 39) { // Right
+                playerMove(1);
+            } else if (event.keyCode === 40) { // Down
+                playerDrop();
+            } else if (event.keyCode === 38) { // Up (Rotate)
+                playerRotate(1);
+            }
+        });
+
+        // Touch Buttons
+        const btnLeft = document.getElementById('btn-left');
+        const btnRight = document.getElementById('btn-right');
+        const btnDown = document.getElementById('btn-down');
+        const btnRotate = document.getElementById('btn-rotate');
+
+        const addTouchClick = (elem, fn) => {
+            elem.addEventListener('touchstart', (e) => { 
+                e.preventDefault(); 
+                if(!isPaused && !isGameOver) fn(); 
+            }, {passive: false});
+            elem.addEventListener('mousedown', (e) => { 
+                e.preventDefault(); 
+                if(!isPaused && !isGameOver) fn(); 
+            });
+        };
+
+        addTouchClick(btnLeft, () => playerMove(-1));
+        addTouchClick(btnRight, () => playerMove(1));
+        addTouchClick(btnRotate, () => playerRotate(1));
+        addTouchClick(btnDown, () => playerDrop());
+
+        // Start Button
+        startBtn.addEventListener('click', startGame);
+
+        // Initial Draw
+        context.fillStyle = '#020617';
+        context.fillRect(0, 0, canvas.width, canvas.height);
+
+    </script>
+</body>
+</html>
